@@ -88,9 +88,13 @@ bridge.adapter({
     // 保存 emitter 引用供 WebSocket 处理使用 / Save emitter reference for WebSocket handling
     bridgeEmitter = emitter;
 
-    ipcMain.handle(ADAPTER_BRIDGE_EVENT_KEY, (_event, info) => {
-      const { name, data } = JSON.parse(info) as BridgeEventData;
-      return Promise.resolve(emitter.emit(name, data));
+    // Defer ipcMain.handle to avoid accessing ipcMain before Electron is ready
+    // 延迟 ipcMain.handle 调用以避免在 Electron 初始化前访问 ipcMain
+    setImmediate(() => {
+      ipcMain.handle(ADAPTER_BRIDGE_EVENT_KEY, (_event, info) => {
+        const { name, data } = JSON.parse(info) as BridgeEventData;
+        return Promise.resolve(emitter.emit(name, data));
+      });
     });
   },
 });

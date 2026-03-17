@@ -9,7 +9,9 @@ import { app } from 'electron';
 import { existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync, unlinkSync } from 'fs';
 import fs from 'fs/promises';
 import path from 'path';
-import { getSystemDir } from './initStorage';
+// Remove top-level import to break circular dependency
+// Lazy import in functions that need it
+// import { getSystemDir } from './initStorage';
 export const getTempPath = () => {
   const rootPath = app.getPath('temp');
   return path.join(rootPath, 'aionui');
@@ -71,14 +73,21 @@ const ensureCliSafeSymlink = (targetPath: string, symlinkName: string): string =
   }
 };
 
+// Cache for path values to avoid repeated app.getPath calls
+let _cachedDataPath: string | null = null;
+let _cachedConfigPath: string | null = null;
+
 /**
  * Get data path, using CLI-safe symlink (~/.aionui) on macOS.
  * 获取数据目录路径，macOS 上使用 ~/.aionui 符号链接。
  */
 export const getDataPath = (): string => {
-  const rootPath = app.getPath('userData');
-  const dataPath = path.join(rootPath, 'aionui');
-  return ensureCliSafeSymlink(dataPath, '.aionui');
+  if (_cachedDataPath === null) {
+    const rootPath = app.getPath('userData');
+    const dataPath = path.join(rootPath, 'aionui');
+    _cachedDataPath = ensureCliSafeSymlink(dataPath, '.aionui');
+  }
+  return _cachedDataPath;
 };
 
 /**
@@ -86,9 +95,12 @@ export const getDataPath = (): string => {
  * 获取配置目录路径，macOS 上使用 ~/.aionui-config 符号链接。
  */
 export const getConfigPath = (): string => {
-  const rootPath = app.getPath('userData');
-  const configPath = path.join(rootPath, 'config');
-  return ensureCliSafeSymlink(configPath, '.aionui-config');
+  if (_cachedConfigPath === null) {
+    const rootPath = app.getPath('userData');
+    const configPath = path.join(rootPath, 'config');
+    _cachedConfigPath = ensureCliSafeSymlink(configPath, '.aionui-config');
+  }
+  return _cachedConfigPath;
 };
 
 export const generateHashWithFullName = (fullName: string): string => {
@@ -308,6 +320,8 @@ export async function verifyDirectoryFiles(dir1: string, dir2: string): Promise<
 export const copyFilesToDirectory = async (dir: string, files?: string[], skipCleanup = false): Promise<string[]> => {
   if (!files) return [];
 
+  // Lazy import to break circular dependency
+  const { getSystemDir } = await import('./initStorage');
   const { cacheDir } = getSystemDir();
   const tempDir = path.join(cacheDir, 'temp');
   const copiedFiles: string[] = [];

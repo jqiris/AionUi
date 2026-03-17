@@ -259,17 +259,70 @@ const JsonFileBuilder = <S extends object = Record<string, unknown>>(path: strin
   };
 };
 
-const envFile = JsonFileBuilder<IEnvStorageRefer>(path.join(getHomePage(), STORAGE_PATH.env));
+// Lazy initialization to avoid accessing app.getPath before Electron is ready
+// 惰性初始化以避免在 Electron 准备好之前访问 app.getPath
+let _envFile: ReturnType<typeof JsonFileBuilder<IEnvStorageRefer>> | null = null;
+let _configFile: ReturnType<typeof JsonFileBuilder<IConfigStorageRefer>> | null = null;
+let _chatFile: any = null;
+let _chatMessageFile: any = null;
+let _cacheDir: string | null = null;
+let _dirConfig: any = null;
 
-const dirConfig = envFile.getSync('aionui.dir');
+const getEnvFile = () => {
+  if (!_envFile) {
+    _envFile = JsonFileBuilder<IEnvStorageRefer>(path.join(getHomePage(), STORAGE_PATH.env));
+  }
+  return _envFile;
+};
 
-const cacheDir = dirConfig?.cacheDir || getHomePage();
+const getCacheDir = () => {
+  if (_cacheDir === null) {
+    const envFile = getEnvFile();
+    _dirConfig = envFile.getSync('aionui.dir');
+    _cacheDir = _dirConfig?.cacheDir || getHomePage();
+  }
+  return _cacheDir;
+};
 
-const configFile = JsonFileBuilder<IConfigStorageRefer>(path.join(cacheDir, STORAGE_PATH.config));
+const getConfigFile = () => {
+  if (!_configFile) {
+    _configFile = JsonFileBuilder<IConfigStorageRefer>(path.join(getCacheDir(), STORAGE_PATH.config));
+  }
+  return _configFile;
+};
+
+// For backward compatibility, export getters that initialize on first access
+const envFile = new Proxy({} as any, {
+  get(_, prop) {
+    return getEnvFile()[prop as any];
+  },
+  has(_, prop) {
+    return Reflect.has(getEnvFile(), prop);
+  },
+});
+
+const cacheDir = new Proxy({} as any, {
+  get() {
+    return getCacheDir();
+  },
+}) as unknown as string;
+
+const configFile = new Proxy({} as any, {
+  get(_, prop) {
+    return getConfigFile()[prop as any];
+  },
+  has(_, prop) {
+    return Reflect.has(getConfigFile(), prop);
+  },
+});
 type ConversationHistoryData = Record<string, TMessage[]>;
 
-const _chatMessageFile = JsonFileBuilder<ConversationHistoryData>(path.join(cacheDir, STORAGE_PATH.chatMessage));
-const _chatFile = JsonFileBuilder<IChatConversationRefer>(path.join(cacheDir, STORAGE_PATH.chat));
+const getChatFile = () => {
+  if (!_chatFile) {
+    _chatFile = JsonFileBuilder<IChatConversationRefer>(path.join(getCacheDir(), STORAGE_PATH.chat));
+  }
+  return _chatFile;
+};
 
 // 创建带字段迁移的聊天历史代理
 const isGeminiConversation = (
@@ -279,9 +332,10 @@ const isGeminiConversation = (
 };
 
 const chatFile = {
-  ..._chatFile,
+  // All methods delegate to the lazily-initialized base file
   async get<K extends keyof IChatConversationRefer>(key: K): Promise<IChatConversationRefer[K]> {
-    const data = await _chatFile.get(key);
+    const file = getChatFile();
+    const data = await file.get(key);
 
     // 特别处理 chat.history 的字段迁移
     if (key === 'chat.history' && Array.isArray(data)) {
@@ -307,7 +361,22 @@ const chatFile = {
     key: K,
     value: IChatConversationRefer[K]
   ): Promise<IChatConversationRefer[K]> {
-    return await _chatFile.set(key, value);
+    return await getChatFile().set(key, value);
+  },
+  async remove<K extends keyof IChatConversationRefer>(key: K) {
+    return await getChatFile().remove(key);
+  },
+  async clear() {
+    return await getChatFile().clear();
+  },
+  async update<K extends keyof IChatConversationRefer>(
+    key: K,
+    updateFn: (value: IChatConversationRefer[K], data: IChatConversationRefer) => Promise<IChatConversationRefer[K]>
+  ) {
+    return await getChatFile().update(key, updateFn as any);
+  },
+  async backup(fullName: string) {
+    return await getChatFile().backup(fullName);
   },
 };
 
@@ -319,7 +388,7 @@ const buildMessageListStorage = (conversation_id: string, dir: string) => {
   return JsonFileBuilder<TMessage[]>(path.join(dir, 'aionui-chat-history', conversation_id + '.txt'));
 };
 
-const conversationHistoryProxy = (options: typeof _chatMessageFile, dir: string) => {
+const conversationHistoryProxy = (options: any, dir: string) => {
   return {
     ...options,
     async set(key: string, data: TMessage[]) {
@@ -343,14 +412,30 @@ const conversationHistoryProxy = (options: typeof _chatMessageFile, dir: string)
   };
 };
 
-const chatMessageFile = conversationHistoryProxy(_chatMessageFile, cacheDir);
+const getChatMessageFile = () => {
+  if (!_chatMessageFile) {
+    const baseFile = JsonFileBuilder<ConversationHistoryData>(path.join(getCacheDir(), STORAGE_PATH.chatMessage));
+    _chatMessageFile = conversationHistoryProxy(baseFile, getCacheDir());
+  }
+  return _chatMessageFile;
+};
+
+// Export lazy proxies for backward compatibility
+const chatMessageFile = new Proxy({} as any, {
+  get(_, prop) {
+    return getChatMessageFile()[prop as any];
+  },
+  has(_, prop) {
+    return Reflect.has(getChatMessageFile(), prop);
+  },
+});
 
 /**
  * 获取助手规则目录路径
  * Get assistant rules directory path
  */
 const getAssistantsDir = () => {
-  return path.join(cacheDir, STORAGE_PATH.assistants);
+  return path.join(getCacheDir(), STORAGE_PATH.assistants);
 };
 
 /**
@@ -358,7 +443,7 @@ const getAssistantsDir = () => {
  * Get skills scripts directory path
  */
 const getSkillsDir = () => {
-  return path.join(cacheDir, STORAGE_PATH.skills);
+  return path.join(getCacheDir(), STORAGE_PATH.skills);
 };
 
 /**
@@ -834,11 +919,15 @@ export const getSystemDir = () => {
   // electron-log writes to the platform-standard logs directory
   const logDir = path.join(app.getPath('logs'));
 
+  // Access through lazy getters to ensure initialization happens when needed
+  const currentCacheDir = getCacheDir();
+  const currentDirConfig = _dirConfig || getEnvFile().getSync('aionui.dir');
+
   return {
-    cacheDir: cacheDir,
+    cacheDir: currentCacheDir,
     // getDataPath() returns CLI-safe path (symlink on macOS) to avoid spaces
     // getDataPath() 返回 CLI 安全路径（macOS 上的符号链接）以避免空格问题
-    workDir: dirConfig?.workDir || getDataPath(),
+    workDir: currentDirConfig?.workDir || getDataPath(),
     logDir,
     platform: process.platform as PlatformType,
     arch: process.arch as ArchitectureType,

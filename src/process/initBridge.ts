@@ -10,10 +10,14 @@ import { cronService } from '@process/services/cron/CronService';
 
 logger.config({ print: true });
 
-// 初始化所有IPC桥接
-initAllBridges();
+// Defer bridge initialization until after Electron is ready
+// 延迟桥接初始化直到 Electron 准备好
+setImmediate(() => {
+  // 初始化所有IPC桥接
+  initAllBridges();
 
-// Initialize cron service (load jobs from database and start timers)
-void cronService.init().catch((error) => {
-  console.error('[initBridge] Failed to initialize CronService:', error);
+  // Initialize cron service (load jobs from database and start timers)
+  void cronService.init().catch((error) => {
+    console.error('[initBridge] Failed to initialize CronService:', error);
+  });
 });

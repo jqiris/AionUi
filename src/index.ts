@@ -5,8 +5,8 @@
  */
 
 import './utils/configureConsoleLog';
-import './utils/configureChromium';
 import { app, BrowserWindow, Menu, nativeImage, net, powerMonitor, protocol, screen, Tray } from 'electron';
+import './utils/configureChromium';
 import fixPath from 'fix-path';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -103,46 +103,71 @@ const handleDeepLinkUrl = (url: string) => {
 // to the first instance via second-instance event, then quits.
 const isE2ETestMode = process.env.AIONUI_E2E_TEST === '1';
 const deepLinkFromArgv = process.argv.find((arg) => arg.startsWith(`${PROTOCOL_SCHEME}://`));
-const gotTheLock = isE2ETestMode ? true : app.requestSingleInstanceLock({ deepLinkUrl: deepLinkFromArgv });
-if (!gotTheLock) {
-  console.warn('[AionUi] Another instance is already running; current process will exit.');
-  app.quit();
+
+// Defer single instance lock check until app is available (electron-vite bundling issue)
+// 延迟单实例锁检查直到 app 可用
+let gotTheLock: boolean | undefined;
+const checkSingleInstanceLock = () => {
+  if (gotTheLock !== undefined) return gotTheLock;
+  gotTheLock = isE2ETestMode ? true : app.requestSingleInstanceLock({ deepLinkUrl: deepLinkFromArgv });
+  if (!gotTheLock) {
+    console.warn('[AionUi] Another instance is already running; current process will exit.');
+    app.quit();
+  }
+  return gotTheLock;
+};
+
+// Check immediately, but if app is not ready, defer to next tick
+if (app && app.isReady) {
+  checkSingleInstanceLock();
 } else {
-  app.on('second-instance', (_event, argv, _workingDirectory, additionalData) => {
-    // Prefer additionalData (reliable on all platforms), fallback to argv scan
-    const deepLinkUrl =
-      (additionalData as { deepLinkUrl?: string })?.deepLinkUrl ||
-      argv.find((arg) => arg.startsWith(`${PROTOCOL_SCHEME}://`));
-    if (deepLinkUrl) {
-      handleDeepLinkUrl(deepLinkUrl);
-    }
-    // Focus existing window or recreate one if needed.
-    if (isWebUIMode || isResetPasswordMode) {
-      return;
-    }
-
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-      return;
-    }
-
-    const existingWindow = BrowserWindow.getAllWindows().find((win) => !win.isDestroyed());
-    if (existingWindow) {
-      mainWindow = existingWindow;
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-      return;
-    }
-
-    if (app.isReady()) {
-      console.log('[AionUi] second-instance received with no active window, recreating main window');
-      createWindow();
-    }
+  setImmediate(() => {
+    checkSingleInstanceLock();
   });
 }
+
+// Export for conditional checks
+const isMainInstance = () => gotTheLock === true;
+
+// Set up second-instance handler after gotTheLock is determined
+setImmediate(() => {
+  if (gotTheLock) {
+    app.on('second-instance', (_event, argv, _workingDirectory, additionalData) => {
+      // Prefer additionalData (reliable on all platforms), fallback to argv scan
+      const deepLinkUrl =
+        (additionalData as { deepLinkUrl?: string })?.deepLinkUrl ||
+        argv.find((arg) => arg.startsWith(`${PROTOCOL_SCHEME}://`));
+      if (deepLinkUrl) {
+        handleDeepLinkUrl(deepLinkUrl);
+      }
+      // Focus existing window or recreate one if needed.
+      if (isWebUIMode || isResetPasswordMode) {
+        return;
+      }
+
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+        return;
+      }
+
+      const existingWindow = BrowserWindow.getAllWindows().find((win) => !win.isDestroyed());
+      if (existingWindow) {
+        mainWindow = existingWindow;
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+        return;
+      }
+
+      if (app.isReady()) {
+        console.log('[AionUi] second-instance received with no active window, recreating main window');
+        createWindow();
+      }
+    });
+  }
+});
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 // 修复 macOS 和 Linux 下 GUI 应用的 PATH 环境变量,使其与命令行一致
@@ -177,22 +202,6 @@ logEnvironmentDiagnostics();
 if (electronSquirrelStartup) {
   app.quit();
 }
-
-// ============ Custom Asset Protocol ============
-// Register aion-asset:// as a privileged scheme BEFORE app.whenReady().
-// This protocol serves local extension assets (icons, covers) bypassing
-// the browser security policy that blocks file:// URLs from http://localhost.
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: AION_ASSET_PROTOCOL,
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-    },
-  },
-]);
 
 // 主进程全局错误处理器
 // Global error handlers for main process

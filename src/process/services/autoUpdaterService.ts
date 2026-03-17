@@ -330,5 +330,27 @@ class AutoUpdaterService extends EventEmitter {
   }
 }
 
-// Singleton instance
-export const autoUpdaterService = new AutoUpdaterService();
+// Lazy singleton - defer creation until first access to avoid accessing app before it's ready
+let _autoUpdaterService: AutoUpdaterService | null = null;
+
+export const autoUpdaterService = {
+  get instance(): AutoUpdaterService {
+    if (!_autoUpdaterService) {
+      _autoUpdaterService = new AutoUpdaterService();
+    }
+    return _autoUpdaterService;
+  },
+  initialize: (...args: Parameters<AutoUpdaterService['initialize']>) =>
+    autoUpdaterService.instance.initialize(...args),
+  checkForUpdates: (...args: Parameters<AutoUpdaterService['checkForUpdates']>) =>
+    autoUpdaterService.instance.checkForUpdates(...args),
+  downloadUpdate: (...args: Parameters<AutoUpdaterService['downloadUpdate']>) =>
+    autoUpdaterService.instance.downloadUpdate(...args),
+  quitAndInstall: (...args: Parameters<AutoUpdaterService['quitAndInstall']>) =>
+    autoUpdaterService.instance.quitAndInstall(...args),
+  setAllowPrerelease: (...args: Parameters<AutoUpdaterService['setAllowPrerelease']>) =>
+    autoUpdaterService.instance.setAllowPrerelease(...args),
+  on: (...args: Parameters<AutoUpdaterService['on']>) => autoUpdaterService.instance.on(...args),
+  off: (...args: Parameters<AutoUpdaterService['off']>) => autoUpdaterService.instance.off(...args),
+  emit: (...args: Parameters<AutoUpdaterService['emit']>) => autoUpdaterService.instance.emit(...args),
+};

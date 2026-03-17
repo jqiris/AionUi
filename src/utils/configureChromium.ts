@@ -243,7 +243,9 @@ function shouldEnableCdp(config: CdpConfig): boolean {
   if (envVal === '0' || envVal === 'false') return false;
   if (envVal) return true;
 
-  if (app.isPackaged) {
+  // Use process.defaultApp instead of app.isPackaged to avoid accessing app before it's ready
+  // process.defaultApp is true in development, false/undefined in production
+  if (!process.defaultApp) {
     return false;
   }
 
